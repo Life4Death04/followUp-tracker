@@ -47,6 +47,12 @@ export class FakeOpportunityRepository implements OpportunityRepository {
   seed(opportunity: Opportunity): void {
     this.store.set(opportunity.id, opportunity);
   }
+
+  snapshot(): Map<string, Opportunity> { return new Map(this.store); }
+  restore(snapshot: Map<string, Opportunity>): void {
+    this.store.clear();
+    for (const [id, value] of snapshot) this.store.set(id, value);
+  }
 }
 
 export class FakeFollowUpRepository implements FollowUpRepository {
@@ -92,6 +98,12 @@ export class FakeFollowUpRepository implements FollowUpRepository {
   all(): FollowUp[] {
     return [...this.store.values()];
   }
+
+  snapshot(): Map<string, FollowUp> { return new Map(this.store); }
+  restore(snapshot: Map<string, FollowUp>): void {
+    this.store.clear();
+    for (const [id, value] of snapshot) this.store.set(id, value);
+  }
 }
 
 /**
@@ -99,14 +111,23 @@ export class FakeFollowUpRepository implements FollowUpRepository {
  * AFTER running the work and rolling back, to test compensating cleanup.
  */
 export class FakeTransactionRunner implements TransactionRunner {
-  constructor(private readonly options: { failOnRun?: boolean } = {}) {}
+  constructor(private readonly options: {
+    failOnRun?: boolean;
+    rollbackTargets?: readonly { snapshot(): unknown; restore(value: never): void }[];
+  } = {}) {}
 
   async run<T>(work: () => T): Promise<T> {
     if (this.options.failOnRun) {
       // Simulate a transaction that aborts before committing: do not run work.
       throw new Error('simulated transaction failure');
     }
-    return work();
+    const snapshots = this.options.rollbackTargets?.map((target) => target.snapshot()) ?? [];
+    try {
+      return work();
+    } catch (error) {
+      this.options.rollbackTargets?.forEach((target, index) => target.restore(snapshots[index] as never));
+      throw error;
+    }
   }
 }
 
