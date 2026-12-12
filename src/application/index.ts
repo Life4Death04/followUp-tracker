@@ -5,4 +5,5 @@ export * from './create-opportunity';
 export * from './register-follow-up';
 export * from './opportunity-mutations';
 export * from './purge-expired-trash';
+export * from './delete-trash';
 export * from './queries';

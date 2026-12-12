@@ -7,6 +7,7 @@
  */
 
 import { DomainError } from '@/domain/errors';
+import { isTrashExpired } from '@/domain/dates';
 import { Opportunity, OpportunityStatus } from '@/domain/opportunity';
 import type { Clock } from '@/domain/ports';
 import type { OpportunityRepository, TransactionRunner } from './ports';
@@ -194,14 +195,15 @@ export function makeDiscardOpportunity(deps: OpportunityMutationDeps) {
 // ---------------------------------------------------------------------------
 // restoreFromTrash: recover a trashed opportunity within the retention window.
 //
-// Restores `statusBeforeDiscard` (falling back to NEW if absent). Next-date
-// choice: we always clear `nextFollowUpAt` on restore, so a restored OPEN
-// opportunity surfaces as "needs reschedule" rather than reappearing with a
-// stale/past date. The user explicitly reschedules via a follow-up.
+// Restores `statusBeforeDiscard` and assigns the explicitly selected next date.
+// This does not append synthetic contact history.
 // ---------------------------------------------------------------------------
 
 export function makeRestoreFromTrash(deps: OpportunityMutationDeps) {
-  return async function restoreFromTrash(id: string): Promise<Opportunity> {
+  return async function restoreFromTrash(
+    id: string,
+    nextFollowUpAt: number,
+  ): Promise<Opportunity> {
     const now = deps.clock.now();
     const current = requireOpportunity(deps.opportunities, id);
 
@@ -212,15 +214,27 @@ export function makeRestoreFromTrash(deps: OpportunityMutationDeps) {
       );
     }
 
-    const restoredStatus = current.statusBeforeDiscard ?? OpportunityStatus.NEW;
+    if (isTrashExpired(current.deletedAt, now)) {
+      throw new DomainError('INVALID_STATE', 'The trash retention period has expired.');
+    }
+    if (current.doNotContactAt !== null) {
+      throw new DomainError('CONTACT_BLOCKED', 'This opportunity cannot be restored while contact is blocked.');
+    }
+    if (current.statusBeforeDiscard === null) {
+      throw new DomainError('INVALID_STATE', 'The previous opportunity status is unavailable.');
+    }
+    if (!Number.isFinite(nextFollowUpAt) || nextFollowUpAt <= now) {
+      throw new DomainError('INVALID_DATE', 'The next follow-up must be in the future.');
+    }
+
+    const restoredStatus = current.statusBeforeDiscard;
 
     const updated: Opportunity = {
       ...current,
       status: restoredStatus,
       statusBeforeDiscard: null,
       deletedAt: null,
-      // Intentionally cleared: restored open opportunities need a fresh date.
-      nextFollowUpAt: null,
+      nextFollowUpAt,
       updatedAt: now,
     };
 

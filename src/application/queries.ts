@@ -6,7 +6,7 @@
  */
 
 import { classifyAgenda, AgendaBucket } from '@/domain/agenda';
-import { daysLeftInTrash } from '@/domain/dates';
+import { daysLeftInTrash, TRASH_RETENTION_MS } from '@/domain/dates';
 import { DomainError } from '@/domain/errors';
 import { FollowUp, FollowUpOutcome } from '@/domain/follow-up';
 import { isOpenStatus, Opportunity, OpportunityStatus } from '@/domain/opportunity';
@@ -331,10 +331,15 @@ function compareOpportunityItems(
 export interface TrashItem {
   readonly opportunity: Opportunity;
   readonly daysLeft: number;
+  readonly expiresAt: number;
+  readonly remainingMs: number;
+  readonly discardReason: 'REJECTED' | 'MANUAL';
+  readonly canRestore: boolean;
 }
 
 export interface ListTrashDeps {
   readonly opportunities: OpportunityRepository;
+  readonly followUps: FollowUpRepository;
   readonly clock: Clock;
 }
 
@@ -344,10 +349,32 @@ export function makeListTrash(deps: ListTrashDeps) {
     return deps.opportunities
       .list()
       .filter((o): o is Opportunity & { deletedAt: number } => o.deletedAt !== null)
-      .map((o) => ({
-        opportunity: o,
-        daysLeft: daysLeftInTrash(o.deletedAt, now),
-      }))
-      .sort((a, b) => a.daysLeft - b.daysLeft);
+      .map((o): TrashItem => {
+        const expiresAt = o.deletedAt + TRASH_RETENTION_MS;
+        const latestFollowUp = deps.followUps
+          .listByOpportunity(o.id)
+          .slice()
+          .sort((a, b) => b.contactedAt - a.contactedAt || b.createdAt - a.createdAt)[0];
+        return {
+          opportunity: o,
+          daysLeft: daysLeftInTrash(o.deletedAt, now),
+          expiresAt,
+          remainingMs: Math.max(0, expiresAt - now),
+          discardReason:
+            latestFollowUp?.outcome === FollowUpOutcome.REJECTED &&
+            latestFollowUp.contactedAt === o.deletedAt
+              ? 'REJECTED'
+              : 'MANUAL',
+          canRestore:
+            expiresAt > now &&
+            o.doNotContactAt === null &&
+            o.statusBeforeDiscard !== null,
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.expiresAt - b.expiresAt ||
+          a.opportunity.id.localeCompare(b.opportunity.id),
+      );
   };
 }

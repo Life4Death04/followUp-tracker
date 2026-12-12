@@ -1,4 +1,8 @@
 import {
+  makeDeleteTrashOpportunity,
+  makeEmptyTrash,
+} from '@/application/delete-trash';
+import {
   makeCreateOpportunity,
 } from '@/application/create-opportunity';
 import {
@@ -14,6 +18,7 @@ import {
   makeListAgenda,
   makeLoadAgenda,
   makeLoadOpportunities,
+  makeListTrash,
   OpportunityOrder,
   OpportunityScope,
 } from '@/application/queries';
@@ -283,7 +288,7 @@ describe('loadAgenda read model', () => {
 });
 
 describe('restoreFromTrash', () => {
-  it('recovers statusBeforeDiscard and clears the next date (needs reschedule)', async () => {
+  it('recovers statusBeforeDiscard with a selected date and no synthetic history', async () => {
     const deps = buildDeps();
     deps.opportunities.seed(
       makeOpportunity({
@@ -295,12 +300,119 @@ describe('restoreFromTrash', () => {
       }),
     );
 
-    const restored = await makeRestoreFromTrash(deps)('opp-1');
+    const restored = await makeRestoreFromTrash(deps)('opp-1', NOW + 86_400_000);
 
     expect(restored.status).toBe(OpportunityStatus.IN_PROGRESS);
     expect(restored.deletedAt).toBeNull();
     expect(restored.statusBeforeDiscard).toBeNull();
-    expect(restored.nextFollowUpAt).toBeNull();
+    expect(restored.nextFollowUpAt).toBe(NOW + 86_400_000);
+    expect(deps.followUps.all()).toHaveLength(0);
+  });
+
+  it.each([
+    ['active', { deletedAt: null }],
+    ['expired', { deletedAt: NOW - TRASH_RETENTION_MS }],
+    ['do-not-contact', { deletedAt: NOW - 1, doNotContactAt: NOW - 2 }],
+    ['missing prior status', { deletedAt: NOW - 1, statusBeforeDiscard: null }],
+  ])('rejects %s records', async (_label, overrides) => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({
+      id: 'opp-1',
+      status: OpportunityStatus.DISCARDED,
+      statusBeforeDiscard: OpportunityStatus.NEW,
+      ...overrides,
+    }));
+    await expect(makeRestoreFromTrash(deps)('opp-1', NOW + 1)).rejects.toBeInstanceOf(DomainError);
+  });
+
+  it('rejects a non-future selected date', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({
+      id: 'opp-1', status: OpportunityStatus.DISCARDED,
+      statusBeforeDiscard: OpportunityStatus.NEW, deletedAt: NOW - 1,
+    }));
+    await expect(makeRestoreFromTrash(deps)('opp-1', NOW)).rejects.toMatchObject({ code: 'INVALID_DATE' });
+  });
+});
+
+describe('trash read model', () => {
+  it('returns exact expiry/remaining values, inferred reasons, restrictions, and precise ordering', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({
+      id: 'manual', status: OpportunityStatus.DISCARDED,
+      statusBeforeDiscard: OpportunityStatus.NEW, deletedAt: NOW - 24 * 60 * 60 * 1000,
+    }));
+    deps.opportunities.seed(makeOpportunity({
+      id: 'rejected', status: OpportunityStatus.DISCARDED,
+      statusBeforeDiscard: OpportunityStatus.IN_PROGRESS,
+      deletedAt: NOW - TRASH_RETENTION_MS + 24 * 60 * 60 * 1000,
+      doNotContactAt: NOW - 2,
+    }));
+    deps.followUps.insert({
+      id: 'fu-rejected', opportunityId: 'rejected', channel: Channel.PHONE,
+      direction: Direction.OUTBOUND, outcome: FollowUpOutcome.REJECTED,
+      contactedAt: NOW - TRASH_RETENTION_MS + 24 * 60 * 60 * 1000,
+      createdAt: NOW - TRASH_RETENTION_MS + 24 * 60 * 60 * 1000, notes: null,
+    });
+
+    const items = await makeListTrash(deps)();
+    expect(items.map((item) => item.opportunity.id)).toEqual(['rejected', 'manual']);
+    expect(items[0]).toMatchObject({
+      remainingMs: 24 * 60 * 60 * 1000,
+      daysLeft: 1,
+      discardReason: 'REJECTED',
+      canRestore: false,
+    });
+    expect(items[1]).toMatchObject({
+      remainingMs: 6 * 24 * 60 * 60 * 1000,
+      discardReason: 'MANUAL',
+      canRestore: true,
+    });
+  });
+
+  it('reports the exact under-24-hour boundary', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({
+      id: 'urgent', status: OpportunityStatus.DISCARDED,
+      statusBeforeDiscard: OpportunityStatus.NEW,
+      deletedAt: NOW - TRASH_RETENTION_MS + 24 * 60 * 60 * 1000 - 1,
+    }));
+    const [item] = await makeListTrash(deps)();
+    expect(item.remainingMs).toBe(24 * 60 * 60 * 1000 - 1);
+    expect(item.daysLeft).toBe(1);
+  });
+});
+
+describe('permanent trash deletion', () => {
+  it('best-effort deletes the photo, then history and only the trashed record', async () => {
+    const deps = buildDeps({ photoDeleteFails: true });
+    deps.opportunities.seed(makeOpportunity({ id: 'trash', deletedAt: NOW - 1 }));
+    deps.opportunities.seed(makeOpportunity({ id: 'active', deletedAt: null }));
+    deps.followUps.insert({ id: 'fu', opportunityId: 'trash', channel: Channel.PHONE,
+      direction: Direction.OUTBOUND, outcome: FollowUpOutcome.NO_ANSWER,
+      contactedAt: NOW - 2, createdAt: NOW - 2, notes: null });
+
+    const outcome = await makeDeleteTrashOpportunity(deps)('trash');
+    expect(outcome).toMatchObject({ id: 'trash', recordDeleted: true, photo: 'failed', error: null });
+    expect(deps.opportunities.findById('trash')).toBeNull();
+    expect(deps.followUps.listByOpportunity('trash')).toHaveLength(0);
+    expect(deps.opportunities.findById('active')).not.toBeNull();
+  });
+
+  it('empty trash preserves active records and reports failures for retry', async () => {
+    const successDeps = buildDeps();
+    successDeps.opportunities.seed(makeOpportunity({ id: 'trash-a', deletedAt: NOW - 1 }));
+    successDeps.opportunities.seed(makeOpportunity({ id: 'trash-b', deletedAt: NOW - 2 }));
+    successDeps.opportunities.seed(makeOpportunity({ id: 'active', deletedAt: null }));
+    const success = await makeEmptyTrash(successDeps)();
+    expect(success.deletedIds).toEqual(['trash-a', 'trash-b']);
+    expect(successDeps.opportunities.list().map((item) => item.id)).toEqual(['active']);
+
+    const failedDeps = buildDeps({ txFails: true });
+    failedDeps.opportunities.seed(makeOpportunity({ id: 'still-there', deletedAt: NOW - 1 }));
+    const failed = await makeEmptyTrash(failedDeps)();
+    expect(failed.failedIds).toEqual(['still-there']);
+    expect(failedDeps.opportunities.findById('still-there')).not.toBeNull();
   });
 });
 
