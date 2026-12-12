@@ -13,7 +13,7 @@
 
 import { DomainError } from '@/domain/errors';
 import { Channel, Direction, FollowUp, FollowUpOutcome } from '@/domain/follow-up';
-import { Opportunity } from '@/domain/opportunity';
+import { Opportunity, OpportunityStatus } from '@/domain/opportunity';
 import type { Clock, IdGenerator } from '@/domain/ports';
 import { applyFollowUpOutcome } from '@/domain/state-machine';
 import type {
@@ -56,6 +56,16 @@ export function makeRegisterFollowUp(deps: RegisterFollowUpDeps) {
     const current = deps.opportunities.findById(input.opportunityId);
     if (!current) {
       throw new DomainError('NOT_FOUND', 'Opportunity not found.');
+    }
+    if (
+      current.deletedAt !== null ||
+      current.status === OpportunityStatus.DISCARDED ||
+      current.status === OpportunityStatus.CONVERTED
+    ) {
+      throw new DomainError(
+        'INVALID_STATE',
+        'Follow-ups can only be registered for active opportunities.',
+      );
     }
     if (current.doNotContactAt !== null) {
       throw new DomainError(

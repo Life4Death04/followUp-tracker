@@ -7,7 +7,10 @@ import {
   makeMarkDoNotContact,
   makeRescheduleOpportunity,
   makeRestoreFromTrash,
+  makeUpdateOpportunity,
 } from '@/application/opportunity-mutations';
+import { makeReplaceOpportunityPhoto } from '@/application/replace-opportunity-photo';
+import { assertContactAllowed } from '@/application/contact-permission';
 import { makePurgeExpiredTrash } from '@/application/purge-expired-trash';
 import {
   CrmRegistrationFilter,
@@ -165,6 +168,21 @@ describe('registerFollowUp', () => {
     ).rejects.toMatchObject({ code: 'CONTACT_BLOCKED' } satisfies Partial<DomainError>);
 
     expect(deps.followUps.listByOpportunity('opp-1')).toHaveLength(0);
+  });
+
+  it.each([
+    ['trashed', { deletedAt: NOW - 1, status: OpportunityStatus.DISCARDED }],
+    ['discarded', { status: OpportunityStatus.DISCARDED }],
+    ['converted', { status: OpportunityStatus.CONVERTED }],
+  ])('rejects a follow-up for a %s opportunity', async (_label, state) => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1', ...state }));
+
+    await expect(makeRegisterFollowUp(deps)({
+      opportunityId: 'opp-1', channel: Channel.PHONE, direction: Direction.OUTBOUND,
+      outcome: FollowUpOutcome.CONTRACTED,
+    })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(deps.followUps.all()).toHaveLength(0);
   });
 });
 
@@ -379,6 +397,95 @@ describe('opportunity list mutations', () => {
     expect(updated.nextFollowUpAt).toBe(NOW + 9_000);
     expect(deps.followUps.all()).toHaveLength(0);
     await expect(makeRescheduleOpportunity(deps)('open', NOW)).rejects.toMatchObject({ code: 'INVALID_DATE' });
+  });
+
+  it('rejects edit, block, and discard operations for trashed records', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({
+      id: 'trashed', status: OpportunityStatus.DISCARDED, deletedAt: NOW - 1,
+    }));
+
+    await expect(makeUpdateOpportunity(deps)({ id: 'trashed', customerName: 'Changed' }))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(makeMarkDoNotContact(deps)('trashed'))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(makeDiscardOpportunity(deps)('trashed'))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
+  it.each([
+    ['converted', OpportunityStatus.CONVERTED],
+    ['discarded', OpportunityStatus.DISCARDED],
+  ])('rejects edits for a non-deleted %s opportunity', async (_label, status) => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'terminal', status, deletedAt: null }));
+
+    await expect(makeUpdateOpportunity(deps)({ id: 'terminal', customerName: 'Changed' }))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(deps.opportunities.findById('terminal')?.customerName).toBe('Test Customer');
+  });
+
+  it('rejects block and discard operations for converted records', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'converted', status: OpportunityStatus.CONVERTED }));
+    await expect(makeMarkDoNotContact(deps)('converted')).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(makeDiscardOpportunity(deps)('converted')).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+});
+
+describe('replaceOpportunityPhoto', () => {
+  it('commits the new photo before deleting the old photo', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1', comparisonImageKey: 'photos/old.jpg' }));
+
+    const updated = await makeReplaceOpportunityPhoto(deps)({
+      id: 'opp-1', temporaryUri: 'file:///tmp/new.jpg',
+    });
+
+    expect(updated.comparisonImageKey).toBe('photos/fake-1.jpg');
+    expect(deps.opportunities.findById('opp-1')?.comparisonImageKey).toBe('photos/fake-1.jpg');
+    expect(deps.photos.deleted).toEqual(['photos/old.jpg']);
+  });
+
+  it('deletes the newly persisted photo and preserves the record when the transaction fails', async () => {
+    const deps = buildDeps({ txFails: true });
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1', comparisonImageKey: 'photos/old.jpg' }));
+
+    await expect(makeReplaceOpportunityPhoto(deps)({
+      id: 'opp-1', temporaryUri: 'file:///tmp/new.jpg',
+    })).rejects.toThrow('simulated transaction failure');
+
+    expect(deps.opportunities.findById('opp-1')?.comparisonImageKey).toBe('photos/old.jpg');
+    expect(deps.photos.deleted).toEqual(['photos/fake-1.jpg']);
+  });
+
+  it('rejects replacement before persisting for non-editable records', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1', status: OpportunityStatus.CONVERTED }));
+    await expect(makeReplaceOpportunityPhoto(deps)({ id: 'opp-1', temporaryUri: 'file:///tmp/new.jpg' }))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(deps.photos.copied).toHaveLength(0);
+  });
+});
+
+describe('contact permission boundary', () => {
+  it('enforces each channel independently', () => {
+    const opportunity = makeOpportunity({
+      isPhoneContactAllowed: true,
+      isWhatsAppContactAllowed: false,
+    });
+    expect(() => assertContactAllowed(opportunity, 'phone')).not.toThrow();
+    expect(() => assertContactAllowed(opportunity, 'whatsapp'))
+      .toThrow(expect.objectContaining({ code: 'CONTACT_BLOCKED' }));
+  });
+
+  it.each([
+    ['do-not-contact', { isPhoneContactAllowed: true, doNotContactAt: NOW - 1 }],
+    ['trash', { isPhoneContactAllowed: true, deletedAt: NOW - 1 }],
+    ['converted', { isPhoneContactAllowed: true, status: OpportunityStatus.CONVERTED }],
+  ])('blocks links for %s records', (_label, state) => {
+    expect(() => assertContactAllowed(makeOpportunity(state), 'phone'))
+      .toThrow(expect.objectContaining({ code: 'CONTACT_BLOCKED' }));
   });
 });
 
