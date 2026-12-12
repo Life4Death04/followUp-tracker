@@ -21,7 +21,7 @@ export function PhotoSourceSheet({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable accessibilityRole="button" accessibilityLabel="Cerrar selector de foto" style={styles.backdrop} onPress={onClose}>
-        <Pressable style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.xl) }]} onPress={() => {}}>
+        <Pressable accessible={false} style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.xl) }]} onPress={() => {}}>
           <View style={styles.handle} />
           <Text style={styles.title}>{isChange ? 'Cambiar foto' : 'Añadir foto'}</Text>
           {isChange && (
@@ -31,7 +31,7 @@ export function PhotoSourceSheet({
           )}
           <SourceAction icon="camera-outline" label="Tomar una foto nueva" onPress={onCamera} />
           <SourceAction icon="image-outline" label="Elegir de la galería" onPress={onLibrary} />
-          <Pressable accessibilityRole="button" onPress={onClose} style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Cancelar selección de foto" onPress={onClose} style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}>
             <Text style={styles.cancelText}>Cancelar</Text>
           </Pressable>
         </Pressable>
@@ -42,7 +42,7 @@ export function PhotoSourceSheet({
 
 function SourceAction({ icon, label, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
       <Ionicons name={icon} size={27} color={colors.textPrimary} />
       <Text style={styles.actionText}>{label}</Text>
     </Pressable>
