@@ -1,0 +1,2 @@
+ALTER TABLE `opportunities` ADD `is_phone_contact_allowed` integer DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE `opportunities` ADD `is_whatsapp_contact_allowed` integer DEFAULT false NOT NULL;

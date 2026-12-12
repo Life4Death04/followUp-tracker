@@ -1,0 +1,97 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+.eas/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.cer
+*.der
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+keystore.properties
+credentials.json
+credentials.*.json
+google-services.json
+GoogleService-Info.plist
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+
+# Environment files (commit only the optional template)
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+
+# Local databases
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Build artifacts
+*.apk
+*.aab
+*.ipa
+*.xcarchive
+
+# Coverage and tool caches
+coverage/
+.nyc_output/
+.cache/
+.npm/
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+.bun/
+.gradle/
+.eslintcache
+.stylelintcache
+.parcel-cache/
+.vite/
+.turbo/
+.swc/
+.jest-cache/
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# Private or generated project artifacts
+.atl/
+ui-references/

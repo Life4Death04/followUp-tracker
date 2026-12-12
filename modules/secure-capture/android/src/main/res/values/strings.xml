@@ -1,0 +1,9 @@
+<resources>
+  <string name="secure_capture_tile_label">Cámara Nicsol</string>
+  <string name="secure_capture_title">Foto de comparativa</string>
+  <string name="secure_capture_cancel">Cancelar</string>
+  <string name="secure_capture_take_photo">Capturar</string>
+  <string name="secure_capture_permission_missing">Abre la aplicación desbloqueada y permite el acceso a la cámara.</string>
+  <string name="secure_capture_camera_error">No se pudo abrir la cámara.</string>
+  <string name="secure_capture_save_error">No se pudo guardar la foto.</string>
+</resources>

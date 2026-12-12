@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "Mobile Sales CRM",
+    "slug": "mobile-sales-crm",
+    "scheme": "mobilesalescrm",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.mobilesalescrm.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permite que Mobile Sales CRM acceda a tus fotos para añadir la comparativa comercial.",
+          "cameraPermission": "Permite que Mobile Sales CRM use la cámara para fotografiar la comparativa comercial.",
+          "microphonePermission": false
+        }
+      ],
+      "@react-native-community/datetimepicker"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "81ae7172-c828-455c-ad88-92df48ee514e"
+      }
+    },
+    "owner": "life4death"
+  }
+}

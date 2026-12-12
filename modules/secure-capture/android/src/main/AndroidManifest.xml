@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.CAMERA" />
+
+  <application>
+    <activity
+      android:name="com.mobilesalescrm.securecapture.SecureCaptureActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:launchMode="singleTask"
+      android:process=":secure_capture"
+      android:taskAffinity="${applicationId}.secure_capture"
+      android:theme="@style/SecureCaptureTheme" />
+
+    <service
+      android:name="com.mobilesalescrm.securecapture.SecureCaptureTileService"
+      android:exported="true"
+      android:icon="@drawable/ic_secure_capture_tile"
+      android:label="@string/secure_capture_tile_label"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+      android:process=":secure_capture">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.service.quicksettings.TILE_CATEGORY"
+        android:value="android.service.quicksettings.CATEGORY_UTILITIES" />
+    </service>
+  </application>
+</manifest>
