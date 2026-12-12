@@ -14,6 +14,7 @@ import { db, migrations } from '@/infrastructure/db/client';
 import { SecureCaptureCoordinator } from '@/infrastructure/secure-capture/secure-capture-coordinator';
 import { AgendaProvider } from '@/ui/agenda/agenda-provider';
 import { OpportunitiesProvider } from '@/ui/opportunities';
+import { TrashProvider } from '@/ui/trash';
 import { colors, fonts } from '@/ui/theme';
 
 /**
@@ -22,9 +23,6 @@ import { colors, fonts } from '@/ui/theme';
  * Runs the bundled Drizzle migrations on startup via useMigrations, showing
  * loading/error states until the local SQLite database is ready. Only then is
  * the navigation Stack mounted, so screens can safely query the database.
- *
- * Still TODO (later phases): wire the trash auto-cleanup use case
- * (purgeExpiredTrash) into AppState start/resume.
  */
 export default function RootLayout() {
   const { success, error } = useMigrations(db, migrations);
@@ -66,14 +64,16 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AgendaProvider>
         <OpportunitiesProvider>
-          <Stack screenOptions={{ contentStyle: { backgroundColor: colors.canvas }, headerTitleStyle: { fontFamily: fonts.semibold } }}>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="opportunity/new" options={{ headerShown: false }} />
-            <Stack.Screen name="opportunity/[id]/index" options={{ title: 'Oportunidad' }} />
-            <Stack.Screen name="opportunity/[id]/edit" options={{ title: 'Editar oportunidad' }} />
-            <Stack.Screen name="opportunity/[id]/follow-up" options={{ title: 'Registrar seguimiento' }} />
-          </Stack>
-          <SecureCaptureCoordinator />
+          <TrashProvider>
+            <Stack screenOptions={{ contentStyle: { backgroundColor: colors.canvas }, headerTitleStyle: { fontFamily: fonts.semibold } }}>
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="opportunity/new" options={{ headerShown: false }} />
+              <Stack.Screen name="opportunity/[id]/index" options={{ title: 'Oportunidad' }} />
+              <Stack.Screen name="opportunity/[id]/edit" options={{ title: 'Editar oportunidad' }} />
+              <Stack.Screen name="opportunity/[id]/follow-up" options={{ title: 'Registrar seguimiento' }} />
+            </Stack>
+            <SecureCaptureCoordinator />
+          </TrashProvider>
         </OpportunitiesProvider>
       </AgendaProvider>
       <StatusBar style="auto" />
