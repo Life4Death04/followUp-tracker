@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, LayoutChangeEvent, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -10,16 +10,21 @@ import { AgendaUiItem, AgendaUiModel, useAgendaServices } from './agenda-provide
 import { AgendaEmpty, AgendaError, AgendaLoading } from './states';
 import { formatAgendaDate, formatOverdue, formatRelativeToday, formatSchedule, formatTime, formatUpcomingGroup, isTomorrow, localDateKey } from './formatters';
 import { colors, spacing, typography, useResponsiveLayout } from '@/ui/theme';
+import { postSaveNotice } from '@/ui/follow-up/formatters';
+import type { PostSaveKind } from '@/ui/follow-up/follow-up-form-state';
 
 type LoadState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: AgendaUiModel };
 type SectionKey = 'overdue' | 'today' | 'upcoming';
 const INITIAL_NOW = Date.now();
 
 export function AgendaScreen() {
+  const feedbackParams = useLocalSearchParams<{ feedback?: string | string[]; feedbackOpportunityId?: string | string[]; feedbackNextAt?: string | string[] }>();
   const services = useAgendaServices();
   const { isLandscape } = useResponsiveLayout();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [now, setNow] = useState(INITIAL_NOW);
+  const [notice, setNotice] = useState<{ kind: PostSaveKind; opportunityId: string; nextAt: number | null } | null>(null);
+  const consumedFeedback = useRef<string | null>(null);
   const portraitScroll = useRef<ScrollViewInstance>(null);
   const leftScroll = useRef<ScrollViewInstance>(null);
   const rightScroll = useRef<ScrollViewInstance>(null);
@@ -40,6 +45,23 @@ export function AgendaScreen() {
     return () => clearInterval(timer);
   }, [load]);
 
+  useEffect(() => {
+    const kind = firstParam(feedbackParams.feedback);
+    const opportunityId = firstParam(feedbackParams.feedbackOpportunityId);
+    const key = `${kind ?? ''}:${opportunityId ?? ''}:${firstParam(feedbackParams.feedbackNextAt) ?? ''}`;
+    if (!opportunityId || !['registered', 'converted', 'discarded'].includes(kind ?? '') || consumedFeedback.current === key) return;
+    consumedFeedback.current = key;
+    const parsedNext = Number(firstParam(feedbackParams.feedbackNextAt));
+    setNotice({ kind: kind as PostSaveKind, opportunityId, nextAt: Number.isFinite(parsedNext) && parsedNext > 0 ? parsedNext : null });
+    router.setParams({ feedback: '', feedbackOpportunityId: '', feedbackNextAt: '' });
+  }, [feedbackParams.feedback, feedbackParams.feedbackNextAt, feedbackParams.feedbackOpportunityId]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 6_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const create = () => router.push('/opportunity/new');
   const open = (id: string) => router.push(`/opportunity/${id}`);
   const register = (id: string) => router.push(`/opportunity/${id}/follow-up`);
@@ -55,9 +77,10 @@ export function AgendaScreen() {
   };
 
   const header = <AgendaHeader now={now} />;
-  if (state.status === 'loading') return <SafeAreaView edges={['top']} style={styles.screen}><View style={styles.staticContent}>{header}<AgendaLoading /></View></SafeAreaView>;
-  if (state.status === 'error') return <SafeAreaView edges={['top']} style={styles.screen}><View style={styles.stateShell}>{header}<AgendaError onRetry={() => { setState({ status: 'loading' }); void load(); }} /></View></SafeAreaView>;
-  if (state.data.nonDeletedOpportunityCount === 0) return <SafeAreaView edges={['top']} style={styles.screen}><View style={styles.stateShell}>{header}<AgendaEmpty onCreate={create} /></View></SafeAreaView>;
+  const snackbar = notice && <FeedbackSnackbar notice={notice} now={now} onDismiss={() => setNotice(null)} />;
+  if (state.status === 'loading') return <SafeAreaView edges={['top']} style={styles.screen}><View style={styles.staticContent}>{header}<AgendaLoading /></View>{snackbar}</SafeAreaView>;
+  if (state.status === 'error') return <SafeAreaView edges={['top']} style={styles.screen}><View style={styles.stateShell}>{header}<AgendaError onRetry={() => { setState({ status: 'loading' }); void load(); }} /></View>{snackbar}</SafeAreaView>;
+  if (state.data.nonDeletedOpportunityCount === 0) return <SafeAreaView edges={['top']} style={styles.screen}><View style={styles.stateShell}>{header}<AgendaEmpty onCreate={create} /></View>{snackbar}</SafeAreaView>;
 
   const data = state.data;
   const summary = <AgendaSummary overdue={data.overdue.length} today={data.today.length} upcoming={data.upcoming.length} onJump={jump} />;
@@ -76,7 +99,7 @@ export function AgendaScreen() {
         <ScrollView ref={rightScroll} style={styles.column} contentContainerStyle={styles.columnContent}>
           <UpcomingSection items={data.upcoming} now={now} onLayout={setPosition('upcoming')} open={open} />
         </ScrollView>
-      </View>
+      </View>{snackbar}
     </SafeAreaView>;
   }
 
@@ -87,7 +110,7 @@ export function AgendaScreen() {
       <MainSections data={data} now={now} setPosition={setPosition} open={open} register={register} launch={launch} />
       <UpcomingSection items={data.upcoming} now={now} onLayout={setPosition('upcoming')} open={open} />
     </ScrollView>
-    <AgendaFab compact={false} onPress={create} />
+    <AgendaFab compact={false} onPress={create} />{snackbar}
   </SafeAreaView>;
 }
 
@@ -113,7 +136,18 @@ function actions(item: AgendaUiItem, open: (id: string) => void, register: (id: 
   return { onOpen: () => open(item.opportunity.id), onRegister: () => register(item.opportunity.id), onCall: () => void launch('call', item.opportunity.phoneNumber), onWhatsApp: () => void launch('whatsapp', item.opportunity.phoneNumber) };
 }
 function displayName(item?: AgendaUiItem): string | undefined { return item ? item.opportunity.customerName ?? item.opportunity.phoneNumber : undefined; }
+function firstParam(value?: string | string[]): string | undefined { return Array.isArray(value) ? value[0] : value; }
+
+function FeedbackSnackbar({ notice, now, onDismiss }: { notice: { kind: PostSaveKind; opportunityId: string; nextAt: number | null }; now: number; onDismiss(): void }) {
+  const content = postSaveNotice(notice.kind, notice.nextAt, now);
+  const open = () => {
+    onDismiss();
+    if (notice.kind === 'discarded') router.push('/trash');
+    else router.push({ pathname: '/opportunity/[id]', params: { id: notice.opportunityId } });
+  };
+  return <View style={styles.snackbar} accessibilityLiveRegion="polite"><Ionicons name="checkmark-circle-outline" size={25} color="#73D9A0" /><Text style={styles.snackbarText}>{content.message}</Text><Pressable accessibilityRole="button" accessibilityLabel={content.action} onPress={open} style={styles.snackbarAction}><Text style={styles.snackbarActionText}>{content.action}</Text></Pressable></View>;
+}
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.canvas }, staticContent: { flex: 1, padding: spacing.lg, gap: spacing.xl }, stateShell: { flex: 1, paddingHorizontal: spacing.lg }, header: { gap: 2 }, dateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, date: { ...typography.bodyMedium, color: colors.textSecondary }, heading: { ...typography.display, color: colors.textPrimary }, portraitContent: { padding: spacing.lg, gap: spacing.xl, paddingBottom: 104 }, section: { gap: spacing.sm }, groupTitle: { ...typography.label, color: colors.textSecondary, marginTop: spacing.sm, marginBottom: spacing.sm }, compactGroup: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden' }, landscapeTop: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xl }, landscapeSummary: { width: '52%' }, columns: { flex: 1, flexDirection: 'row', paddingHorizontal: spacing.xl, gap: spacing.xl }, column: { flex: 1 }, columnContent: { gap: spacing.lg, paddingBottom: 80 },
+  screen: { flex: 1, backgroundColor: colors.canvas }, staticContent: { flex: 1, padding: spacing.lg, gap: spacing.xl }, stateShell: { flex: 1, paddingHorizontal: spacing.lg }, header: { gap: 2 }, dateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, date: { ...typography.bodyMedium, color: colors.textSecondary }, heading: { ...typography.display, color: colors.textPrimary }, portraitContent: { padding: spacing.lg, gap: spacing.xl, paddingBottom: 104 }, section: { gap: spacing.sm }, groupTitle: { ...typography.label, color: colors.textSecondary, marginTop: spacing.sm, marginBottom: spacing.sm }, compactGroup: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden' }, landscapeTop: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xl }, landscapeSummary: { width: '52%' }, columns: { flex: 1, flexDirection: 'row', paddingHorizontal: spacing.xl, gap: spacing.xl }, column: { flex: 1 }, columnContent: { gap: spacing.lg, paddingBottom: 80 }, snackbar: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.md, minHeight: 64, borderRadius: 12, backgroundColor: '#292F3A', paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: spacing.md, shadowColor: '#151922', shadowOpacity: 0.22, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 8 }, snackbarText: { ...typography.body, color: '#FFFFFF', flex: 1 }, snackbarAction: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center' }, snackbarActionText: { ...typography.label, color: '#BFC7FF' },
 });
