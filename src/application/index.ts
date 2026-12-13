@@ -7,3 +7,5 @@ export * from './opportunity-mutations';
 export * from './purge-expired-trash';
 export * from './delete-trash';
 export * from './queries';
+export * from './replace-opportunity-photo';
+export * from './contact-permission';

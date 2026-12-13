@@ -128,7 +128,7 @@ function NewOpportunityContent() {
       const opportunity = await services.createOpportunity(values);
       setDirty(false);
       disablePrevention();
-      router.replace({ pathname: '/opportunity/[id]', params: { id: opportunity.id } });
+      router.replace({ pathname: '/opportunity/[id]', params: { id: opportunity.id, created: '1' } });
     } catch {
       setSaveError(true);
       void AccessibilityInfo.announceForAccessibility('No se pudo guardar la oportunidad. La foto y los datos siguen aquí. Inténtalo de nuevo.');
@@ -169,14 +169,14 @@ function ScreenHeader({ onBack }: { onBack: () => void }) {
 }
 
 function CompactKeyboardHeader({ onHide }: { onHide: () => void }) {
-  return <View style={styles.compactHeader}><Text style={styles.compactTitle}>Nueva oportunidad</Text><Pressable accessibilityRole="button" onPress={onHide} style={styles.hideKeyboard}><Ionicons name="keypad-outline" size={22} color={colors.brand} /><Text style={styles.hideKeyboardText}>Ocultar teclado</Text></Pressable></View>;
+  return <View style={styles.compactHeader}><Text style={styles.compactTitle}>Nueva oportunidad</Text><Pressable accessibilityRole="button" accessibilityLabel="Ocultar teclado" onPress={onHide} style={styles.hideKeyboard}><Ionicons name="keypad-outline" size={22} color={colors.brand} /><Text style={styles.hideKeyboardText}>Ocultar teclado</Text></Pressable></View>;
 }
 
 function SaveBar({ saving, error, validationCount, onSave, bottomInset = 0, compact = false }: { saving: boolean; error: boolean; validationCount: number; onSave: () => void; bottomInset?: number; compact?: boolean }) {
   return <View style={[styles.saveBar, compact && styles.compactSaveBar, { paddingBottom: Math.max(bottomInset, spacing.md) }]}>
     {error && <View style={styles.saveError}><Ionicons name="alert-circle-outline" size={23} color={colors.overdue} /><Text style={styles.saveErrorText}><Text style={styles.saveErrorStrong}>No se pudo guardar la oportunidad.</Text> La foto y los datos siguen aquí. Inténtalo de nuevo.</Text></View>}
     {validationCount > 0 && !error && <Text accessibilityLiveRegion="polite" style={styles.validationSummary}>ⓘ  Revisa {validationCount} {validationCount === 1 ? 'campo' : 'campos'} para registrar la oportunidad.</Text>}
-    <Pressable accessibilityRole="button" accessibilityState={{ busy: saving, disabled: saving }} disabled={saving} onPress={onSave} style={({ pressed }) => [styles.saveButton, saving && styles.saveButtonSaving, pressed && styles.pressed]}><Ionicons name={saving ? 'sync-outline' : 'checkmark'} size={saving ? 24 : 27} color="#FFFFFF" /><Text style={styles.saveText}>{saving ? 'Registrando…' : 'Registrar oportunidad'}</Text></Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel={saving ? 'Registrando oportunidad' : 'Registrar oportunidad'} accessibilityState={{ busy: saving, disabled: saving }} disabled={saving} onPress={onSave} style={({ pressed }) => [styles.saveButton, saving && styles.saveButtonSaving, pressed && styles.pressed]}><Ionicons name={saving ? 'sync-outline' : 'checkmark'} size={saving ? 24 : 27} color="#FFFFFF" /><Text style={styles.saveText}>{saving ? 'Registrando…' : 'Registrar oportunidad'}</Text></Pressable>
   </View>;
 }
 
@@ -187,8 +187,8 @@ function ExitConfirmationModal({ visible, onKeepEditing, onExit }: { visible: bo
         <View style={styles.exitIcon}><Ionicons name="trash-outline" size={30} color={colors.overdue} /></View>
         <Text style={styles.exitTitle}>¿Salir sin registrar?</Text>
         <Text style={styles.exitBody}>Se perderán la foto y los datos que has introducido en esta oportunidad.</Text>
-        <Pressable accessibilityRole="button" onPress={onExit} style={({ pressed }) => [styles.exitButton, pressed && styles.pressed]}><Text style={styles.exitButtonText}>Salir sin guardar</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={onKeepEditing} style={({ pressed }) => [styles.keepEditing, pressed && styles.pressed]}><Text style={styles.keepEditingText}>Seguir editando</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Salir sin guardar la oportunidad" onPress={onExit} style={({ pressed }) => [styles.exitButton, pressed && styles.pressed]}><Text style={styles.exitButtonText}>Salir sin guardar</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Seguir editando la oportunidad" onPress={onKeepEditing} style={({ pressed }) => [styles.keepEditing, pressed && styles.pressed]}><Text style={styles.keepEditingText}>Seguir editando</Text></Pressable>
       </View>
     </View>
   </Modal>;

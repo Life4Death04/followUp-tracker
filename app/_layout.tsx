@@ -68,7 +68,7 @@ export default function RootLayout() {
             <Stack screenOptions={{ contentStyle: { backgroundColor: colors.canvas }, headerTitleStyle: { fontFamily: fonts.semibold } }}>
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
               <Stack.Screen name="opportunity/new" options={{ headerShown: false }} />
-              <Stack.Screen name="opportunity/[id]/index" options={{ title: 'Oportunidad' }} />
+              <Stack.Screen name="opportunity/[id]/index" options={{ headerShown: false }} />
               <Stack.Screen name="opportunity/[id]/edit" options={{ title: 'Editar oportunidad' }} />
               <Stack.Screen name="opportunity/[id]/follow-up" options={{ title: 'Registrar seguimiento' }} />
             </Stack>

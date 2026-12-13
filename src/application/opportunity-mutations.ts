@@ -50,6 +50,13 @@ export function makeUpdateOpportunity(deps: OpportunityMutationDeps) {
   ): Promise<Opportunity> {
     const now = deps.clock.now();
     const current = requireOpportunity(deps.opportunities, input.id);
+    if (
+      current.deletedAt !== null ||
+      current.status === OpportunityStatus.CONVERTED ||
+      current.status === OpportunityStatus.DISCARDED
+    ) {
+      throw new DomainError('INVALID_STATE', 'This opportunity cannot be edited.');
+    }
 
     const updated: Opportunity = {
       ...current,
@@ -86,7 +93,6 @@ export function makeMarkCrmRegistered(deps: OpportunityMutationDeps) {
   return async function markCrmRegistered(id: string): Promise<Opportunity> {
     const now = deps.clock.now();
     const current = requireOpportunity(deps.opportunities, id);
-
     if (
       current.status !== OpportunityStatus.CONVERTED ||
       current.deletedAt !== null
@@ -150,6 +156,13 @@ export function makeMarkDoNotContact(deps: OpportunityMutationDeps) {
   return async function markDoNotContact(id: string): Promise<Opportunity> {
     const now = deps.clock.now();
     const current = requireOpportunity(deps.opportunities, id);
+    if (
+      current.deletedAt !== null ||
+      current.status === OpportunityStatus.DISCARDED ||
+      current.status === OpportunityStatus.CONVERTED
+    ) {
+      throw new DomainError('INVALID_STATE', 'This opportunity cannot be blocked.');
+    }
 
     const updated: Opportunity = {
       ...current,
@@ -173,9 +186,12 @@ export function makeDiscardOpportunity(deps: OpportunityMutationDeps) {
     const now = deps.clock.now();
     const current = requireOpportunity(deps.opportunities, id);
 
-    if (current.deletedAt !== null) {
-      // Already in trash: nothing to do, return as-is.
-      return current;
+    if (
+      current.deletedAt !== null ||
+      current.status === OpportunityStatus.DISCARDED ||
+      current.status === OpportunityStatus.CONVERTED
+    ) {
+      throw new DomainError('INVALID_STATE', 'This opportunity cannot be discarded.');
     }
 
     const updated: Opportunity = {
