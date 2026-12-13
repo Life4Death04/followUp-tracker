@@ -166,7 +166,7 @@ function OpportunityDetailContent() {
 
   return <SafeAreaView edges={isLandscape ? ['top', 'left', 'right', 'bottom'] : ['top']} style={styles.screen}>
     <DetailHeader editable={model.isEditable} onBack={() => router.back()} onMenu={() => setMenuVisible(true)} />
-    <TrashBanner model={model} busy={busy} onRestore={() => void reloadAfter(() => services.restore(id))} />
+    <TrashBanner model={model} busy={busy} onRestore={() => router.push('/trash')} />
     {isLandscape ? <View style={styles.landscape}>
       <View style={styles.photoPane}><PhotoStage compact model={model} onView={() => setPhotoVisible(true)} onChange={() => setPhotoSourceVisible(true)} /></View>
       <View style={styles.detailPane}><ScrollView contentContainerStyle={[styles.landscapeScroll, model.isOpen && { paddingBottom: 100 }]}>{detailContent}</ScrollView>{model.isOpen && <FollowUpCta safeBottom={false} onPress={followUp} />}</View>

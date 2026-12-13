@@ -7,7 +7,6 @@ import {
   makeMarkDoNotContact,
   makeReplaceOpportunityPhoto,
   makeRescheduleOpportunity,
-  makeRestoreFromTrash,
   assertContactAllowed,
 } from '@/application';
 import { DomainError } from '@/domain/errors';
@@ -33,7 +32,6 @@ interface OpportunityDetailServices {
   confirmCrm(id: string): Promise<void>;
   block(id: string): Promise<void>;
   discard(id: string): Promise<void>;
-  restore(id: string): Promise<void>;
   reschedule(id: string, timestamp: number): Promise<void>;
   replacePhoto(id: string, temporaryUri: string): Promise<void>;
 }
@@ -46,7 +44,6 @@ const getDetail = makeGetOpportunityDetail({ opportunities, followUps });
 const markCrm = makeMarkCrmRegistered(mutationDeps);
 const block = makeMarkDoNotContact(mutationDeps);
 const discard = makeDiscardOpportunity(mutationDeps);
-const restore = makeRestoreFromTrash(mutationDeps);
 const reschedule = makeRescheduleOpportunity(mutationDeps);
 const replacePhoto = makeReplaceOpportunityPhoto({ ...mutationDeps, photos: fileSystemPhotoStorage });
 
@@ -77,7 +74,6 @@ const services: OpportunityDetailServices = {
   async confirmCrm(id) { await markCrm(id); },
   async block(id) { await block(id); },
   async discard(id) { await discard(id); },
-  async restore(id) { await restore(id); },
   async reschedule(id, timestamp) { await reschedule(id, timestamp); },
   async replacePhoto(id, temporaryUri) { await replacePhoto({ id, temporaryUri }); },
 };
