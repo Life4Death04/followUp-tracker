@@ -46,7 +46,10 @@ const NOW = startOfTodayLocal(Date.now()) + 12 * 60 * 60 * 1000;
 function buildDeps(overrides: { txFails?: boolean; photoDeleteFails?: boolean } = {}) {
   const opportunities = new FakeOpportunityRepository();
   const followUps = new FakeFollowUpRepository();
-  const tx = new FakeTransactionRunner({ failOnRun: overrides.txFails });
+  const tx = new FakeTransactionRunner({
+    failOnRun: overrides.txFails,
+    rollbackTargets: [opportunities, followUps],
+  });
   const clock = new FakeClock(NOW);
   const ids = new FakeIdGenerator();
   const photos = new FakePhotoStorage({ failDelete: overrides.photoDeleteFails });
@@ -120,21 +123,27 @@ describe('createOpportunity', () => {
 });
 
 describe('registerFollowUp', () => {
-  it('appends a follow-up and applies the transition atomically', async () => {
-    const deps = buildDeps();
-    deps.opportunities.seed(makeOpportunity({ id: 'opp-1' }));
-    const registerFollowUp = makeRegisterFollowUp(deps);
+  const outcomes = Object.values(FollowUpOutcome);
 
-    const result = await registerFollowUp({
-      opportunityId: 'opp-1',
-      channel: Channel.PHONE,
-      direction: Direction.OUTBOUND,
-      outcome: FollowUpOutcome.CONSIDERING,
-      nextFollowUpAt: NOW + 86_400_000,
+  it('rejects a missing opportunity without appending history', async () => {
+    const deps = buildDeps();
+    await expect(makeRegisterFollowUp(deps)({ opportunityId: 'missing', channel: Channel.PHONE, direction: Direction.OUTBOUND, outcome: FollowUpOutcome.CONTRACTED })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(deps.followUps.all()).toHaveLength(0);
+  });
+
+  it.each(outcomes)('persists %s and applies its transition', async (outcome) => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1', nextFollowUpAt: NOW + 1_000 }));
+    const open = outcome !== FollowUpOutcome.CONTRACTED && outcome !== FollowUpOutcome.REJECTED;
+    const result = await makeRegisterFollowUp(deps)({
+      opportunityId: 'opp-1', channel: Channel.PHONE, direction: Direction.OUTBOUND,
+      outcome, nextFollowUpAt: NOW + 86_400_000, contactedAt: NOW - 500,
+      notes: '  preserved notes  ',
     });
 
-    expect(result.opportunity.status).toBe(OpportunityStatus.IN_PROGRESS);
-    expect(result.opportunity.nextFollowUpAt).toBe(NOW + 86_400_000);
+    expect(result.followUp).toMatchObject({ channel: Channel.PHONE, direction: Direction.OUTBOUND, outcome, contactedAt: NOW - 500, notes: '  preserved notes  ' });
+    expect(result.opportunity.nextFollowUpAt).toBe(open ? NOW + 86_400_000 : null);
+    expect(result.opportunity.status).toBe(outcome === FollowUpOutcome.CONTRACTED ? OpportunityStatus.CONVERTED : outcome === FollowUpOutcome.REJECTED ? OpportunityStatus.DISCARDED : OpportunityStatus.IN_PROGRESS);
     expect(deps.followUps.listByOpportunity('opp-1')).toHaveLength(1);
   });
 
@@ -176,18 +185,44 @@ describe('registerFollowUp', () => {
   });
 
   it.each([
-    ['trashed', { deletedAt: NOW - 1, status: OpportunityStatus.DISCARDED }],
-    ['discarded', { status: OpportunityStatus.DISCARDED }],
-    ['converted', { status: OpportunityStatus.CONVERTED }],
-  ])('rejects a follow-up for a %s opportunity', async (_label, state) => {
+    makeOpportunity({ id: 'deleted', deletedAt: NOW - 1 }),
+    makeOpportunity({ id: 'discarded', status: OpportunityStatus.DISCARDED }),
+    makeOpportunity({ id: 'converted', status: OpportunityStatus.CONVERTED }),
+  ])('rejects a non-open opportunity ($id)', async (opportunity) => {
     const deps = buildDeps();
-    deps.opportunities.seed(makeOpportunity({ id: 'opp-1', ...state }));
-
-    await expect(makeRegisterFollowUp(deps)({
-      opportunityId: 'opp-1', channel: Channel.PHONE, direction: Direction.OUTBOUND,
-      outcome: FollowUpOutcome.CONTRACTED,
-    })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    deps.opportunities.seed(opportunity);
+    await expect(makeRegisterFollowUp(deps)({ opportunityId: opportunity.id, channel: Channel.PHONE, direction: Direction.INBOUND, outcome: FollowUpOutcome.CONTRACTED })).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(deps.followUps.all()).toHaveLength(0);
+  });
+
+  it.each([NOW, NOW - 1, Number.NaN, Number.POSITIVE_INFINITY])('rejects invalid open schedule %s', async (nextFollowUpAt) => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1' }));
+    await expect(makeRegisterFollowUp(deps)({ opportunityId: 'opp-1', channel: Channel.PHONE, direction: Direction.OUTBOUND, outcome: FollowUpOutcome.CONSIDERING, nextFollowUpAt })).rejects.toMatchObject({ code: 'INVALID_DATE' });
+    expect(deps.followUps.all()).toHaveLength(0);
+  });
+
+  it('marks do-not-contact atomically only with REJECTED', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1' }));
+    const result = await makeRegisterFollowUp(deps)({ opportunityId: 'opp-1', channel: Channel.WHATSAPP, direction: Direction.INBOUND, outcome: FollowUpOutcome.REJECTED, markDoNotContact: true });
+    expect(result.opportunity.doNotContactAt).toBe(NOW);
+
+    const other = buildDeps();
+    other.opportunities.seed(makeOpportunity({ id: 'opp-2' }));
+    await expect(makeRegisterFollowUp(other)({ opportunityId: 'opp-2', channel: Channel.PHONE, direction: Direction.OUTBOUND, outcome: FollowUpOutcome.CONTRACTED, markDoNotContact: true })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
+  it('rolls back the appended row when the opportunity update fails', async () => {
+    const deps = buildDeps();
+    deps.opportunities.seed(makeOpportunity({ id: 'opp-1' }));
+    const originalUpdate = deps.opportunities.update.bind(deps.opportunities);
+    deps.opportunities.update = () => { throw new Error('simulated update failure'); };
+
+    await expect(makeRegisterFollowUp(deps)({ opportunityId: 'opp-1', channel: Channel.PHONE, direction: Direction.OUTBOUND, outcome: FollowUpOutcome.NO_ANSWER, nextFollowUpAt: NOW + 1_000 })).rejects.toThrow('simulated update failure');
+    expect(deps.followUps.all()).toHaveLength(0);
+    expect(deps.opportunities.findById('opp-1')?.status).toBe(OpportunityStatus.NEW);
+    deps.opportunities.update = originalUpdate;
   });
 });
 

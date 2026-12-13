@@ -70,7 +70,7 @@ export default function RootLayout() {
               <Stack.Screen name="opportunity/new" options={{ headerShown: false }} />
               <Stack.Screen name="opportunity/[id]/index" options={{ headerShown: false }} />
               <Stack.Screen name="opportunity/[id]/edit" options={{ title: 'Editar oportunidad' }} />
-              <Stack.Screen name="opportunity/[id]/follow-up" options={{ title: 'Registrar seguimiento' }} />
+              <Stack.Screen name="opportunity/[id]/follow-up" options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: true }} />
             </Stack>
             <SecureCaptureCoordinator />
           </TrashProvider>

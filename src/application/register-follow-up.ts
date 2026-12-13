@@ -12,8 +12,8 @@
  */
 
 import { DomainError } from '@/domain/errors';
-import { Channel, Direction, FollowUp, FollowUpOutcome } from '@/domain/follow-up';
-import { Opportunity, OpportunityStatus } from '@/domain/opportunity';
+import { Channel, Direction, FollowUp, FollowUpOutcome, isOpenKeepingOutcome } from '@/domain/follow-up';
+import { isOpenStatus, Opportunity } from '@/domain/opportunity';
 import type { Clock, IdGenerator } from '@/domain/ports';
 import { applyFollowUpOutcome } from '@/domain/state-machine';
 import type {
@@ -32,6 +32,8 @@ export interface RegisterFollowUpInput {
   readonly contactedAt?: number;
   /** Required for open-keeping outcomes; otherwise ignored. */
   readonly nextFollowUpAt?: number | null;
+  /** Accepted only when rejecting the opportunity. */
+  readonly markDoNotContact?: boolean;
 }
 
 export interface RegisterFollowUpResult {
@@ -53,59 +55,21 @@ export function makeRegisterFollowUp(deps: RegisterFollowUpDeps) {
   ): Promise<RegisterFollowUpResult> {
     const now = deps.clock.now();
 
-    const current = deps.opportunities.findById(input.opportunityId);
-    if (!current) {
-      throw new DomainError('NOT_FOUND', 'Opportunity not found.');
-    }
-    if (
-      current.deletedAt !== null ||
-      current.status === OpportunityStatus.DISCARDED ||
-      current.status === OpportunityStatus.CONVERTED
-    ) {
-      throw new DomainError(
-        'INVALID_STATE',
-        'Follow-ups can only be registered for active opportunities.',
-      );
-    }
-    if (current.doNotContactAt !== null) {
-      throw new DomainError(
-        'CONTACT_BLOCKED',
-        'This opportunity is marked as "do not contact"; follow-ups are blocked.',
-      );
-    }
-
-    // Throws RESCHEDULE_REQUIRED for open-keeping outcomes without a next date.
-    const transition = applyFollowUpOutcome(
-      current,
-      { outcome: input.outcome, nextFollowUpAt: input.nextFollowUpAt },
-      now,
-    );
-
-    const followUp: FollowUp = {
-      id: deps.ids.newId(),
-      opportunityId: current.id,
-      channel: input.channel,
-      direction: input.direction,
-      outcome: input.outcome,
-      contactedAt: input.contactedAt ?? now,
-      notes: input.notes ?? null,
-      createdAt: now,
-    };
-
-    const updated: Opportunity = {
-      ...current,
-      status: transition.status,
-      nextFollowUpAt: transition.nextFollowUpAt,
-      deletedAt: transition.deletedAt,
-      statusBeforeDiscard: transition.statusBeforeDiscard,
-      updatedAt: now,
-    };
-
-    await deps.tx.run(() => {
+    return deps.tx.run(() => {
+      const current = deps.opportunities.findById(input.opportunityId);
+      if (!current) throw new DomainError('NOT_FOUND', 'Opportunity not found.');
+      if (current.doNotContactAt !== null) throw new DomainError('CONTACT_BLOCKED', 'This opportunity is marked as "do not contact"; follow-ups are blocked.');
+      if (current.deletedAt !== null || !isOpenStatus(current.status)) throw new DomainError('INVALID_STATE', 'Follow-ups can only be registered for active opportunities.');
+      if (input.markDoNotContact && input.outcome !== FollowUpOutcome.REJECTED) throw new DomainError('INVALID_STATE', 'Do not contact can only be set when rejecting an opportunity.');
+      const next = input.nextFollowUpAt;
+      if (isOpenKeepingOutcome(input.outcome) && (next === undefined || next === null)) throw new DomainError('RESCHEDULE_REQUIRED', 'Select the next follow-up date.');
+      if (isOpenKeepingOutcome(input.outcome) && (typeof next !== 'number' || !Number.isFinite(next) || next <= now)) throw new DomainError('INVALID_DATE', 'The next follow-up must be a valid future date.');
+      const transition = applyFollowUpOutcome(current, { outcome: input.outcome, nextFollowUpAt: next }, now);
+      const followUp: FollowUp = { id: deps.ids.newId(), opportunityId: current.id, channel: input.channel, direction: input.direction, outcome: input.outcome, contactedAt: input.contactedAt ?? now, notes: input.notes ?? null, createdAt: now };
+      const updated: Opportunity = { ...current, status: transition.status, nextFollowUpAt: transition.nextFollowUpAt, deletedAt: transition.deletedAt, statusBeforeDiscard: transition.statusBeforeDiscard, doNotContactAt: input.markDoNotContact ? now : current.doNotContactAt, updatedAt: now };
       deps.followUps.insert(followUp);
       deps.opportunities.update(updated);
+      return { opportunity: updated, followUp };
     });
-
-    return { opportunity: updated, followUp };
   };
 }

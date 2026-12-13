@@ -13,8 +13,8 @@ const outcomes: Record<FollowUpOutcome, { label: string; icon: IconName; color: 
   CONSIDERING: { label: 'En consideración', icon: 'hourglass-outline', color: colors.considering, background: '#F0E8FC' },
   RESCHEDULE_REQUESTED: { label: 'Solicita otro contacto', icon: 'sync-outline', color: colors.brand, background: colors.brandContainer },
   ACCEPTED: { label: 'Oferta aceptada', icon: 'checkmark-circle-outline', color: colors.accepted, background: colors.successContainer },
-  CONTRACTED: { label: 'Oferta aceptada', icon: 'checkmark-circle-outline', color: colors.accepted, background: colors.successContainer },
-  REJECTED: { label: 'No contesta', icon: 'close-circle-outline', color: colors.warning, background: '#FFF0D6' },
+  CONTRACTED: { label: 'Contratado', icon: 'checkmark-circle-outline', color: colors.accepted, background: colors.successContainer },
+  REJECTED: { label: 'Oferta rechazada', icon: 'close-circle-outline', color: colors.overdue, background: colors.overdueContainer },
 };
 
 export function FollowUpOutcomeBadge({ outcome }: { outcome: FollowUpOutcome | null }) {
