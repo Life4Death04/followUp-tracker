@@ -35,6 +35,14 @@
           "microphonePermission": false
         }
       ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Permite que Mobile Sales CRM acceda a tus fotos para añadir la comparativa comercial.",
+          "savePhotosPermission": "Permite que Mobile Sales CRM guarde las fotos capturadas en tu galería.",
+          "granularPermissions": []
+        }
+      ],
       "@react-native-community/datetimepicker"
     ],
     "experiments": {

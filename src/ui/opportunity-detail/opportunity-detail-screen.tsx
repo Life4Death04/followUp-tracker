@@ -1,11 +1,14 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, AppState, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PhotoSource } from '@/application/photo-acquisition';
 import { DomainError } from '@/domain/errors';
 import { FollowUpOutcome } from '@/domain/follow-up';
+import { photoAcquisitionBoundary } from '@/infrastructure/gallery/photo-gallery-export';
+import { clearPendingPickerSource, readPendingPickerSource, rememberPendingPickerSource } from '@/infrastructure/gallery/pending-picker-source';
 import { PhotoSourceSheet } from '@/ui/opportunity-create/photo-source-sheet';
 import { colors, spacing, useResponsiveLayout } from '@/ui/theme';
 import {
@@ -24,6 +27,8 @@ import {
   TrashBanner,
 } from './components';
 import { OpportunityDetailProvider, OpportunityDetailUiModel, useOpportunityDetailServices } from './opportunity-detail-provider';
+
+const GALLERY_EXPORT_WARNING = 'La foto se puede usar, pero no se pudo guardar una copia en la galería.';
 
 type LoadState =
   | { readonly status: 'loading' }
@@ -91,6 +96,33 @@ function OpportunityDetailContent() {
     return () => clearTimeout(timer);
   }, [snackbar]);
 
+  useEffect(() => {
+    if (!id) return;
+    const owner = `opportunity-detail:${id}`;
+    const recoverPending = async () => {
+      const source = await readPendingPickerSource(owner);
+      if (!source) return;
+      const result = await ImagePicker.getPendingResultAsync();
+      if (!result) return;
+      await clearPendingPickerSource(owner);
+      if (!('canceled' in result) || result.canceled || !result.assets[0]?.uri) return;
+      const acquisition = await photoAcquisitionBoundary.handle({ uri: result.assets[0].uri, source });
+      if (!acquisition.accepted) return;
+      try {
+        await services.replacePhoto(id, result.assets[0].uri);
+        setState({ status: 'ready', model: await services.load(id) });
+      } catch {
+        Alert.alert('No se pudo cambiar la foto', 'La foto actual se mantiene. Inténtalo de nuevo.');
+      }
+      if (acquisition.galleryExportWarning) setSnackbar({ message: GALLERY_EXPORT_WARNING });
+    };
+    void recoverPending();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void recoverPending();
+    });
+    return () => subscription.remove();
+  }, [id, services]);
+
   if (state.status !== 'ready') {
     return <SafeAreaView edges={isLandscape ? ['top', 'left', 'right', 'bottom'] : ['top']} style={styles.screen}><ScreenState type={state.status} onBack={() => router.back()} onRetry={() => void load(true)} /></SafeAreaView>;
   }
@@ -133,8 +165,9 @@ function OpportunityDetailContent() {
     await reloadAfter(() => services.reschedule(id, rescheduleValue.getTime()));
     setRescheduleVisible(false);
   };
-  const pickPhoto = async (source: 'camera' | 'library') => {
+  const pickPhoto = async (source: PhotoSource) => {
     setPhotoSourceVisible(false);
+    const owner = `opportunity-detail:${id}`;
     try {
       if (source === 'camera') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -143,12 +176,20 @@ function OpportunityDetailContent() {
           return;
         }
       }
+      await rememberPendingPickerSource(owner, source);
       const result = source === 'camera'
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 });
+      await clearPendingPickerSource(owner);
       const temporaryUri = result.canceled ? null : result.assets[0]?.uri;
-      if (temporaryUri) await reloadAfter(() => services.replacePhoto(id, temporaryUri));
+      if (temporaryUri) {
+        const acquisition = await photoAcquisitionBoundary.handle({ uri: temporaryUri, source });
+        if (!acquisition.accepted) return;
+        await reloadAfter(() => services.replacePhoto(id, temporaryUri));
+        if (acquisition.galleryExportWarning) showSnackbar(GALLERY_EXPORT_WARNING);
+      }
     } catch {
+      await clearPendingPickerSource(owner);
       Alert.alert('No se pudo cambiar la foto', 'La foto actual se mantiene. Inténtalo de nuevo.');
     }
   };

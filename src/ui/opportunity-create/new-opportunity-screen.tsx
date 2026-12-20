@@ -18,6 +18,9 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PhotoSource } from '@/application/photo-acquisition';
+import { photoAcquisitionBoundary } from '@/infrastructure/gallery/photo-gallery-export';
+import { clearPendingPickerSource, readPendingPickerSource, rememberPendingPickerSource } from '@/infrastructure/gallery/pending-picker-source';
 import { CreateOpportunityFormValues, CreateOpportunityValues } from '@/lib/validation';
 import { consumePendingCaptureAsync } from '../../../modules/secure-capture';
 import { parseSecureCaptureSignal } from '@/infrastructure/secure-capture/secure-capture-route';
@@ -27,6 +30,9 @@ import { NewOpportunityProvider, useNewOpportunityServices } from './new-opportu
 import { OpportunityForm, OpportunityFormHandle } from './opportunity-form';
 import { defaultFirstFollowUp } from './opportunity-form-state';
 import { PhotoSourceSheet } from './photo-source-sheet';
+
+const PICKER_OWNER = 'opportunity-create';
+const GALLERY_EXPORT_WARNING = 'La foto se puede usar, pero no se pudo guardar una copia en la galería.';
 
 export function NewOpportunityScreen() {
   return <NewOpportunityProvider><NewOpportunityContent /></NewOpportunityProvider>;
@@ -75,7 +81,15 @@ function NewOpportunityContent() {
 
     const consumeCapture = async () => {
       const uri = await consumePendingCaptureAsync(secureCaptureSignal);
-      if (uri) setPhotoUri(uri);
+      if (!uri) return;
+      const result = await photoAcquisitionBoundary.handle({
+        uri,
+        source: 'camera',
+        captureKey: secureCaptureSignal,
+      });
+      if (!result.accepted) return;
+      setPhotoUri(uri);
+      if (result.galleryExportWarning) Alert.alert('No se guardó en la galería', GALLERY_EXPORT_WARNING);
     };
     void consumeCapture();
   }, [secureCaptureSignal]);
@@ -88,8 +102,16 @@ function NewOpportunityContent() {
 
   useEffect(() => {
     const recoverPending = async () => {
+      const source = await readPendingPickerSource(PICKER_OWNER);
+      if (!source) return;
       const result = await ImagePicker.getPendingResultAsync();
-      if (result && 'canceled' in result && !result.canceled && result.assets[0]?.uri) setPhotoUri(result.assets[0].uri);
+      if (!result) return;
+      await clearPendingPickerSource(PICKER_OWNER);
+      if (!('canceled' in result) || result.canceled || !result.assets[0]?.uri) return;
+      const acquisition = await photoAcquisitionBoundary.handle({ uri: result.assets[0].uri, source });
+      if (!acquisition.accepted) return;
+      setPhotoUri(result.assets[0].uri);
+      if (acquisition.galleryExportWarning) Alert.alert('No se guardó en la galería', GALLERY_EXPORT_WARNING);
     };
     void recoverPending();
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void recoverPending(); });
@@ -100,7 +122,7 @@ function NewOpportunityContent() {
     if (validationCount > 0) void AccessibilityInfo.announceForAccessibility(`Revisa ${validationCount} ${validationCount === 1 ? 'campo' : 'campos'} para registrar la oportunidad.`);
   }, [validationCount]);
 
-  const pickPhoto = async (source: 'camera' | 'library') => {
+  const pickPhoto = async (source: PhotoSource) => {
     setSheetVisible(false);
     try {
       if (source === 'camera') {
@@ -110,11 +132,19 @@ function NewOpportunityContent() {
           return;
         }
       }
+      await rememberPendingPickerSource(PICKER_OWNER, source);
       const result = source === 'camera'
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 });
-      if (!result.canceled && result.assets[0]?.uri) setPhotoUri(result.assets[0].uri);
+      await clearPendingPickerSource(PICKER_OWNER);
+      if (!result.canceled && result.assets[0]?.uri) {
+        const acquisition = await photoAcquisitionBoundary.handle({ uri: result.assets[0].uri, source });
+        if (!acquisition.accepted) return;
+        setPhotoUri(result.assets[0].uri);
+        if (acquisition.galleryExportWarning) Alert.alert('No se guardó en la galería', GALLERY_EXPORT_WARNING);
+      }
     } catch {
+      await clearPendingPickerSource(PICKER_OWNER);
       Alert.alert('No se pudo abrir la foto', 'Inténtalo de nuevo o elige otra fuente.');
     }
   };
