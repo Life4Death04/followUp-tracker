@@ -3,39 +3,45 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import { getPendingCaptureSignalAsync } from '../../../modules/secure-capture';
+import { checkForSecureCaptureWithRetry } from './secure-capture-retry';
 import { SecureCaptureRouteGate } from './secure-capture-route';
 
 export function SecureCaptureCoordinator() {
-  const checking = useRef(false);
   const gate = useRef(new SecureCaptureRouteGate());
+  const activeCheck = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const checkForCapture = async () => {
-      if (checking.current) return;
-      checking.current = true;
+    const checkForCapture = () => {
+      activeCheck.current?.abort();
+      const controller = new AbortController();
+      activeCheck.current = controller;
 
-      try {
-        const signal = await getPendingCaptureSignalAsync();
-        if (!gate.current.shouldRoute(signal)) return;
+      void checkForSecureCaptureWithRetry({
+        readSignal: getPendingCaptureSignalAsync,
+        signal: controller.signal,
+        onSignal: (signal) => {
+          if (!gate.current.shouldRoute(signal)) return;
 
-        try {
-          router.push({
-            pathname: '/opportunity/new',
-            params: { secureCapture: signal },
-          });
-        } catch {
-          gate.current.release(signal);
-        }
-      } finally {
-        checking.current = false;
-      }
+          try {
+            router.push({
+              pathname: '/opportunity/new',
+              params: { secureCapture: signal },
+            });
+          } catch {
+            gate.current.release(signal);
+          }
+        },
+      });
     };
 
-    void checkForCapture();
+    checkForCapture();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void checkForCapture();
+      if (state === 'active') checkForCapture();
     });
-    return () => subscription.remove();
+    return () => {
+      activeCheck.current?.abort();
+      subscription.remove();
+    };
   }, []);
 
   return null;

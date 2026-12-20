@@ -1,11 +1,13 @@
 package com.mobilesalescrm.securecapture
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -17,7 +19,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -29,6 +33,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import java.io.File
 
 class SecureCaptureActivity : ComponentActivity() {
@@ -36,8 +41,14 @@ class SecureCaptureActivity : ComponentActivity() {
   private lateinit var captureButton: Button
   private lateinit var cancelButton: Button
   private var imageCapture: ImageCapture? = null
+  private var cameraProvider: ProcessCameraProvider? = null
+  private var sessionConfig: SessionConfig? = null
   private var temporaryFile: File? = null
   private var captureInProgress = false
+  private var cameraStartRequested = false
+  private var cameraOpen = false
+  private var previewStreaming = false
+  private var previewAttachListener: View.OnAttachStateChangeListener? = null
   private var closing = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,10 +64,49 @@ class SecureCaptureActivity : ComponentActivity() {
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() = finishSecureCapture()
     })
-    startCamera()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    scheduleCameraStart()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    scheduleCameraStart()
+  }
+
+  override fun onPause() {
+    cameraOpen = false
+    previewStreaming = false
+    updateCaptureReadiness()
+    super.onPause()
   }
 
   override fun onDestroy() {
+    closing = true
+    cameraStartRequested = false
+    cameraOpen = false
+    previewStreaming = false
+    imageCapture = null
+    if (::captureButton.isInitialized) captureButton.isEnabled = false
+    if (::previewView.isInitialized) {
+      previewAttachListener?.let(previewView::removeOnAttachStateChangeListener)
+      previewView.previewStreamState.removeObservers(this)
+    }
+    previewAttachListener = null
+    cameraProvider?.let { provider ->
+      sessionConfig?.let { config ->
+        try {
+          provider.unbind(config)
+        } catch (exception: Exception) {
+          Log.w(TAG, "Camera cleanup failed", exception)
+        }
+      }
+    }
+    cameraProvider = null
+    sessionConfig = null
     temporaryFile?.takeIf(File::exists)?.delete()
     temporaryFile = null
     super.onDestroy()
@@ -153,7 +203,41 @@ class SecureCaptureActivity : ComponentActivity() {
     return root
   }
 
-  private fun startCamera() {
+  private fun scheduleCameraStart() {
+    if (closing || cameraStartRequested || imageCapture != null) return
+
+    previewView.post {
+      if (closing || cameraStartRequested || imageCapture != null) return@post
+      if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@post
+
+      if (!previewView.isAttachedToWindow) {
+        Log.w(TAG, "Camera start deferred until preview attachment")
+        if (previewAttachListener == null) {
+          previewAttachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+              view.removeOnAttachStateChangeListener(this)
+              previewAttachListener = null
+              scheduleCameraStart()
+            }
+
+            override fun onViewDetachedFromWindow(view: View) = Unit
+          }.also(previewView::addOnAttachStateChangeListener)
+        }
+        return@post
+      }
+
+      val display = previewView.display
+      if (display == null) {
+        Log.e(TAG, "Preview is attached without a display")
+        failAndFinish(R.string.secure_capture_camera_error)
+        return@post
+      }
+      startCamera(display.rotation)
+    }
+  }
+
+  private fun startCamera(targetRotation: Int) {
+    cameraStartRequested = true
     val providerFuture = ProcessCameraProvider.getInstance(this)
     providerFuture.addListener({
       if (closing) return@addListener
@@ -164,20 +248,50 @@ class SecureCaptureActivity : ComponentActivity() {
         }
         val capture = ImageCapture.Builder()
           .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-          .setTargetRotation(previewView.display.rotation)
+          .setTargetRotation(targetRotation)
           .build()
         val sessionConfig = SessionConfig(useCases = listOf(preview, capture))
-        cameraProvider.bindToLifecycle(
+        val camera = cameraProvider.bindToLifecycle(
           this,
           CameraSelector.DEFAULT_BACK_CAMERA,
           sessionConfig,
         )
+        if (closing) {
+          cameraProvider.unbind(sessionConfig)
+          return@addListener
+        }
+        this.cameraProvider = cameraProvider
+        this.sessionConfig = sessionConfig
         imageCapture = capture
-        captureButton.isEnabled = true
-      } catch (_: Exception) {
+        observeCameraReadiness(camera)
+      } catch (exception: Exception) {
+        cameraStartRequested = false
+        Log.e(TAG, "Camera provider or lifecycle binding failed", exception)
+        if (closing || isFinishing || isDestroyed) return@addListener
         failAndFinish(R.string.secure_capture_camera_error)
       }
     }, ContextCompat.getMainExecutor(this))
+  }
+
+  private fun observeCameraReadiness(camera: Camera) {
+    camera.cameraInfo.cameraState.observe(this) { state ->
+      if (closing) return@observe
+      cameraOpen = state.type == CameraState.Type.OPEN
+      state.error?.let { error ->
+        Log.e(TAG, "Camera state error: code=${error.code}, state=${state.type}")
+      }
+      updateCaptureReadiness()
+    }
+    previewView.previewStreamState.observe(this) { state ->
+      if (closing) return@observe
+      previewStreaming = state == PreviewView.StreamState.STREAMING
+      updateCaptureReadiness()
+    }
+  }
+
+  private fun updateCaptureReadiness() {
+    if (!::captureButton.isInitialized) return
+    captureButton.isEnabled = !closing && !captureInProgress && cameraOpen && previewStreaming
   }
 
   private fun capturePhoto() {
@@ -237,6 +351,7 @@ class SecureCaptureActivity : ComponentActivity() {
   }
 
   private fun failAndFinish(message: Int) {
+    if (closing) return
     Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     finishSecureCapture()
   }
@@ -247,4 +362,8 @@ class SecureCaptureActivity : ComponentActivity() {
   }
 
   private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+  private companion object {
+    const val TAG = "SecureCapture"
+  }
 }

@@ -8,8 +8,10 @@
       android:exported="false"
       android:launchMode="singleTask"
       android:process=":secure_capture"
+      android:showWhenLocked="true"
       android:taskAffinity="${applicationId}.secure_capture"
-      android:theme="@style/SecureCaptureTheme" />
+      android:theme="@style/SecureCaptureTheme"
+      android:turnScreenOn="true" />
 
     <service
       android:name="com.mobilesalescrm.securecapture.SecureCaptureTileService"
